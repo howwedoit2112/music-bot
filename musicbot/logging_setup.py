@@ -30,6 +30,16 @@ def setup_logging(log_dir: Path, level: int = logging.INFO) -> logging.Logger:
     root.addHandler(console)
 
     logging.getLogger("discord").setLevel(logging.WARNING)
+    # MUSICBOT_DEBUG=1 turns on the voice/DAVE handshake trace.
+    import os as _os
+    if _os.environ.get("MUSICBOT_DEBUG") == "1":
+        for name in ("discord.voice_state", "discord.voice_client", "discord.gateway"):
+            logging.getLogger(name).setLevel(logging.DEBUG)
+        log_level = logging.DEBUG
+    else:
+        log_level = logging.INFO
+    root.setLevel(log_level)
+    file_handler.setLevel(log_level)
     logging.getLogger("urllib3").setLevel(logging.WARNING)
 
     log = logging.getLogger("musicbot")

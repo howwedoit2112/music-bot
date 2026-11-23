@@ -43,11 +43,14 @@ class MusicBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("logged in as %s (%s guilds)", self.user, len(self.guilds))
-        try:
-            synced = await self.tree.sync()
-            log.info("synced %d slash commands", len(synced))
-        except Exception:
-            log.exception("command sync failed")
+        # Guild-scoped sync is instant; global sync can take up to an hour.
+        for guild in self.guilds:
+            try:
+                self.tree.copy_global_to(guild=guild)
+                synced = await self.tree.sync(guild=guild)
+                log.info("synced %d slash commands to guild %s", len(synced), guild.id)
+            except Exception:
+                log.exception("guild command sync failed for %s", guild.id)
 
         # Restore queues, and tell the channel we did. The bot cannot be in
         # voice after a restart, so this is a notice, not a resumption.

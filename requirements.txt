@@ -1,3 +1,11 @@
+# Discord voice, pinned exactly. Do not "upgrade" these without retesting audio.
+#   davey 0.2.0 never sets DaveSession.ready after an MLS commit -> bot connects,
+#   reports playing=True, and transmits nothing. Voice goes silent with no error.
+#   discord.py 2.7.1 only requires davey>=0.1.0, so pip happily installs the broken one.
+davey==0.1.7
+# discord.py's own voice extra pins PyNaCl<1.6
+pynacl>=1.5,<1.6
+
 discord.py==2.7.1
 requests>=2.32
 mutagen>=1.47

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import deque
 from pathlib import Path
 
@@ -118,14 +119,56 @@ class GuildPlayer:
 
         voice = self.guild.voice_client
         if voice is None:
+            self.log.info("joining voice channel '%s' (id=%s)", channel.name, channel.id)
             try:
                 voice = await channel.connect(timeout=15, reconnect=True)
+                self.log.info("voice connected: connected=%s channel=%s",
+                              voice.is_connected(), getattr(voice.channel, 'name', None))
             except (asyncio.TimeoutError, discord.ClientException) as exc:
+                self.log.error("voice join failed for '%s': %r", channel.name, exc)
                 raise NotConnectedToVoice(f"could not join {channel.name}: {exc}") from exc
         elif voice.channel != channel:
             await voice.move_to(channel)
         self.state.voice_channel_id = getattr(channel, "id", None)
         return voice
+
+    async def _wait_for_encryption(self, voice, timeout: float = 4.0) -> bool:
+        """Discord drops unencrypted voice frames when E2EE (DAVE) is active.
+
+        The session object exists the moment we join, but it is only *ready*
+        after the MLS handshake completes. Playing before that produces
+        silence with no error, so wait for it.
+        """
+        conn = getattr(voice, "_connection", None)
+        if conn is None:
+            return False
+        started = time.monotonic()
+        while time.monotonic() - started < timeout:
+            if getattr(conn, "can_encrypt", False):
+                elapsed = time.monotonic() - started
+                self.log.info("dave session ready after %.2fs", elapsed)
+                return True
+            await asyncio.sleep(0.1)
+        self.log.warning(
+            "dave session still not ready after %.1fs (ver=%r ready=%r)",
+            timeout, getattr(conn, "dave_protocol_version", None),
+            getattr(getattr(conn, "dave_session", None), "ready", None),
+        )
+        # discord.py does this itself when it downgrades to protocol 0: tell the
+        # session to accept plaintext frames for a while. Discord tolerates
+        # passthrough audio while a transition is pending, which is the only way
+        # to get sound out when the MLS welcome never arrives.
+        sess = getattr(conn, "dave_session", None)
+        if sess is not None:
+            try:
+                sess.set_passthrough_mode(True, 600)
+                self.log.warning(
+                    "forced dave passthrough for 600s (can_passthrough=%r)",
+                    getattr(sess, "can_passthrough", None),
+                )
+            except Exception:
+                self.log.exception("could not set passthrough mode")
+        return False
 
     # ---- playback --------------------------------------------------------
     async def _advance(self) -> None:
@@ -153,11 +196,36 @@ class GuildPlayer:
             self._notice("I'm not in a voice channel.")
             return
 
-        source = discord.PCMVolumeTransformer(
-            discord.FFmpegPCMAudio(str(resolution.path), before_options=FFMPEG_OPTIONS),
-            volume=self._volume / 100,
+        await self._wait_for_encryption(voice)
+
+        stderr_path = Path(str(resolution.path) + ".ffmpeg.log")
+        stderr_file = open(stderr_path, "wb")
+        try:
+            raw_source = discord.FFmpegPCMAudio(
+                str(resolution.path), before_options=FFMPEG_OPTIONS, stderr=stderr_file
+            )
+            source = discord.PCMVolumeTransformer(raw_source, volume=self._volume / 100)
+            voice.play(source, after=self._after)
+        except Exception as exc:
+            self.log.exception("voice.play() raised")
+            self._notice(f"Could not start playback: {exc}")
+            return
+        conn = getattr(voice, "_connection", None)
+        sess = getattr(conn, "dave_session", None)
+        st = getattr(conn, "_state", None)
+        self.log.info(
+            "play() issued: connected=%s playing=%s vol=%s latency=%r mode=%r "
+            "state=%s dave_ver=%r dave_ready=%r dave_status=%r can_encrypt=%r ip=%r port=%r ws=%s",
+            voice.is_connected(), voice.is_playing(), self._volume,
+            getattr(voice, "latency", None), getattr(voice, "mode", None),
+            getattr(st, "name", st),
+            getattr(conn, "dave_protocol_version", None),
+            getattr(sess, "ready", None),
+            getattr(sess, "status", None),
+            getattr(conn, "can_encrypt", None),
+            getattr(conn, "ip", None), getattr(conn, "port", None),
+            "yes" if getattr(conn, "ws", None) else "NONE",
         )
-        voice.play(source, after=self._after)
         self._notice(f"▶ **{resolution.title}** — {resolution.artist or 'unknown'} "
                      f"({resolution.source}, {resolution.duration:.0f}s)")
 

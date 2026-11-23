@@ -148,6 +148,31 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
         count = await asyncio.to_thread(resolver.library.build)
         await interaction.followup.send(f"Indexed {count} tracks from the library.")
 
+    @tree.command(name="diag", description="Voice connection internals (debugging)")
+    async def diag(interaction: discord.Interaction) -> None:
+        voice = interaction.guild.voice_client
+        if voice is None:
+            await interaction.response.send_message("Not in a voice channel.", ephemeral=True)
+            return
+        conn = getattr(voice, "_connection", None)
+        dave = getattr(conn, "dave_session", None)
+        fields = [
+            f"connected={voice.is_connected()}",
+            f"playing={voice.is_playing()} paused={voice.is_paused()}",
+            f"channel={getattr(voice.channel, 'name', None)}",
+            f"mode={getattr(voice, 'mode', None)}",
+            f"latency={getattr(voice, 'latency', None)}",
+            f"dave_session={'yes' if dave else 'NONE'}",
+            f"can_encrypt={getattr(conn, 'can_encrypt', None)}",
+            f"state={getattr(getattr(conn, '_state', None), 'name', None)}",
+            f"dave_version={getattr(conn, 'dave_protocol_version', None)}",
+            f"dave_ready={getattr(dave, 'ready', None)}",
+            f"ip={getattr(conn, 'ip', None)} port={getattr(conn, 'port', None)}",
+            f"ws={'yes' if getattr(conn, 'ws', None) else 'NONE'}",
+            f"privacy_code={getattr(voice, 'privacy_code', None)}",
+        ]
+        await interaction.response.send_message(chr(10).join(fields), ephemeral=True)
+
     @tree.command(name="qobuz", description="Qobuz account and cache status")
     async def qobuz_status(interaction: discord.Interaction) -> None:
         if not interaction.user.guild_permissions.manage_guild:
