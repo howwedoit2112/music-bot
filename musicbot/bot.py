@@ -1,0 +1,164 @@
+"""Discord command surface.
+
+The contract that matters: every command defers before doing any work.  The ack
+deadline is three seconds and network resolution is ten.  Everything that can
+fail with a human-usable sentence does.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+
+import discord
+from discord import app_commands
+
+from .matching import is_url
+from .player import GuildPlayer, NotConnectedToVoice
+from .resolver import ResolutionFailed, Resolver
+from .state import StateStore
+
+log = logging.getLogger(__name__)
+
+URL_GUIDANCE = (
+    "I work from song names, not links — try `/play daft punk one more time`."
+)
+NO_VOICE = "You need to be in a voice channel first."
+NO_TRACK = "Nothing is playing right now."
+
+
+def build_player(bot: discord.Client, guild: discord.Guild, store: StateStore,
+                 resolver: Resolver) -> GuildPlayer:
+    player = getattr(bot, "_players", {}).get(guild.id)
+    if player is None:
+        player = GuildPlayer(bot, guild, store, resolver)
+        bot._players[guild.id] = player
+    return player
+
+
+def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver,
+                      started_at: float) -> None:
+    tree = bot.tree
+
+    @tree.command(name="play", description="Play a song by name")
+    @app_commands.describe(query="Song name, or 'artist - title'")
+    async def play(interaction: discord.Interaction, query: str) -> None:
+        await interaction.response.defer(thinking=True)
+
+        if is_url(query):
+            await interaction.followup.send(URL_GUIDANCE)
+            return
+
+        if interaction.user.voice is None or interaction.user.voice.channel is None:
+            await interaction.followup.send(NO_VOICE)
+            return
+
+        player = build_player(bot, interaction.guild, store, resolver)
+        player.state.text_channel_id = interaction.channel_id
+        try:
+            position = await player.enqueue(query)
+        except NotConnectedToVoice as exc:
+            await interaction.followup.send(f"I couldn't join your channel — {exc}")
+            return
+        except ResolutionFailed as exc:
+            await interaction.followup.send(
+                f"Couldn't find **{query}**. Tried: " + "; ".join(exc.reasons or ["nothing"])
+            )
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.exception("/play failed")
+            await interaction.followup.send(f"Something broke: {exc}")
+            return
+
+        if position > 1:
+            await interaction.followup.send(f"Added **{query}** at position {position}.")
+        else:
+            await interaction.followup.send(f"Playing **{query}**.")
+
+    @tree.command(name="skip", description="Skip the current track")
+    async def skip(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(thinking=False)
+        player = build_player(bot, interaction.guild, store, resolver)
+        if not player.queue:
+            await interaction.followup.send(NO_TRACK)
+            return
+        await player.skip()
+        await interaction.followup.send("Skipped.")
+
+    @tree.command(name="pause", description="Pause playback")
+    async def pause(interaction: discord.Interaction) -> None:
+        voice = interaction.guild.voice_client
+        if voice and voice.is_playing():
+            voice.pause()
+            await interaction.response.send_message("Paused.", ephemeral=True)
+        else:
+            await interaction.response.send_message(NO_TRACK, ephemeral=True)
+
+    @tree.command(name="resume", description="Resume playback")
+    async def resume(interaction: discord.Interaction) -> None:
+        voice = interaction.guild.voice_client
+        if voice and voice.is_paused():
+            voice.resume()
+            await interaction.response.send_message("Resumed.", ephemeral=True)
+        else:
+            await interaction.response.send_message(NO_TRACK, ephemeral=True)
+
+    @tree.command(name="volume", description="Set playback volume (0-200)")
+    @app_commands.describe(level="0 = silent, 100 = normal")
+    async def volume(interaction: discord.Interaction, level: int) -> None:
+        player = build_player(bot, interaction.guild, store, resolver)
+        applied = player.set_volume(level)
+        await interaction.response.send_message(f"Volume: {applied}%", ephemeral=True)
+
+    @tree.command(name="queue", description="Show the queue")
+    async def queue_cmd(interaction: discord.Interaction) -> None:
+        player = build_player(bot, interaction.guild, store, resolver)
+        if not player.queue:
+            await interaction.response.send_message("Queue is empty.", ephemeral=True)
+            return
+        lines = [f"{i}. {q}" for i, q in enumerate(list(player.queue)[:15], start=1)]
+        extra = "" if len(player.queue) <= 15 else f"\n…and {len(player.queue) - 15} more"
+        await interaction.response.send_message("\n".join(lines) + extra, ephemeral=True)
+
+    @tree.command(name="nowplaying", description="What's playing")
+    async def nowplaying(interaction: discord.Interaction) -> None:
+        player = build_player(bot, interaction.guild, store, resolver)
+        current = player._current
+        if current is None:
+            await interaction.response.send_message(NO_TRACK, ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"**{current.title}** — {current.artist or 'unknown'} "
+            f"({current.source}, {current.duration:.0f}s)",
+            ephemeral=True,
+        )
+
+    @tree.command(name="stop", description="Stop and clear the queue")
+    async def stop(interaction: discord.Interaction) -> None:
+        await interaction.response.defer(thinking=False)
+        player = build_player(bot, interaction.guild, store, resolver)
+        await player.stop()
+        await interaction.followup.send("Stopped and cleared.")
+
+    @tree.command(name="refresh", description="Rebuild the local library index")
+    async def refresh(interaction: discord.Interaction) -> None:
+        if not interaction.user.guild_permissions.manage_guild:
+            await interaction.response.send_message("Admins only.", ephemeral=True)
+            return
+        await interaction.response.defer(thinking=True)
+        count = await asyncio.to_thread(resolver.library.build)
+        await interaction.followup.send(f"Indexed {count} tracks from the library.")
+
+    @tree.command(name="qobuz", description="Qobuz account and cache status")
+    async def qobuz_status(interaction: discord.Interaction) -> None:
+        if not interaction.user.guild_permissions.manage_guild:
+            await interaction.response.send_message("Admins only.", ephemeral=True)
+            return
+        await interaction.response.defer(thinking=True, ephemeral=True)
+        healthy = await asyncio.to_thread(resolver.qobuz.health)
+        cache_gb = resolver.cache.total_bytes() / 1024 ** 3
+        await interaction.followup.send(
+            f"Qobuz: {'OK' if healthy else 'TOKEN EXPIRED — re-grab needed'}\n"
+            f"Format: {resolver.qobuz.creds.format_id}\n"
+            f"Cache: {cache_gb:.1f} GB / {resolver.cache.cap_gb} GB",
+            ephemeral=True,
+        )

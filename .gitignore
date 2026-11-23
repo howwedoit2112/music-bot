@@ -1,0 +1,11 @@
+.venv/
+qobuz.json
+token.txt
+cache/
+data/
+logs/
+tests/fixtures/library/*.flac
+tests/fixtures/tiny.flac
+__pycache__/
+*.pyc
+.pytest_cache/
