@@ -101,14 +101,16 @@ string works. Player holds `deque[QueueItem]`. Dedupe: normalized `query` (exist
 
 ### 3. Expansion — `musicbot/playlists.py`
 
-`expand_link(spec, limit, qobuz, youtube) -> Playlist(name, items: list[QueueItem])` (blocking):
+`expand_link(spec, limit, qobuz, youtube, spotify=None) -> Playlist(name, items: list[QueueItem], total: int | None = None)` (blocking):
 - **YouTube**: `YouTubeSource.list_entries(url, limit)` runs
   `sys.executable -m yt_dlp --flat-playlist -J --playlist-end <limit> --no-warnings <url>`
   (single video: `--no-playlist -J`). Entries → `QueueItem(query="<channel or uploader> - <title>",
   title, artist=channel, duration, youtube_url="https://www.youtube.com/watch?v=<id>",
-  origin=playlist title)`. Strip common video noise from titles for the query only (e.g.
-  "(Official Video)", "[Official Audio]", "Official Music Video", "Lyric Video") — keep original
-  title on the item.
+  origin=playlist title, title=<cleaned title>)`. Common video noise is stripped from the title
+  (e.g. "(Official Video)", "[Official Audio]", "Official Music Video", "Lyric Video",
+  "(Video Oficial)", "(Performance Video)") and the cleaned title is stored on the item as well as
+  used in the query, so exact local-clip and library matches see `Song`, not `Song (Official Video)`.
+  Remaster/version markers are preserved because matching treats them as meaningful variants.
 - **Qobuz**: add `QobuzClient.playlist(playlist_id, limit)` paginating `playlist/get` at 100/page
   until `limit` or `total`; single track via `get_track(id)`. Items carry `qobuz_id`, title,
   artist, duration, query, origin=playlist name.
@@ -161,9 +163,11 @@ A tier that raises does not kill later tiers (existing behaviour). Cache aliases
   failures → `PlaylistError` sentence.
 - Single item (non-playlist link or plain query): reply "Playing/Added **Title** — Artist".
 - Playlist: enqueue all items; reply e.g.
-  `Queued 50 of 183 tracks from **Daft Punk** (skipped 0 duplicates; cap 50 — pass limit:100 for more).`
-  When truncated by cap, say so. `/queue` and `/nowplaying` display `item.query` / resolved title
-  as today.
+  `Queued 50 tracks from **Daft Punk** — first 50 of 183 tracks (use limit: up to 100 for more).`
+  Truncation wording uses the provider's total only when one is supplied (Qobuz total, YouTube
+  `playlist_count`); when the total is unknown (Spotify embed) and `len(items) >= limit` it says
+  `up to <limit> tracks`. A playlist whose length exactly equals the limit is never claimed
+  truncated. `/queue` and `/nowplaying` display `item.query` / resolved title as today.
 - Existing `URL_GUIDANCE` replaced with a short message naming YouTube / Spotify / Qobuz playlist
   and track links.
 

@@ -79,12 +79,27 @@ def make_resolver(tmp_path, clips):
 def test_local_tier_beats_library_and_cache(tmp_path):
     clips = make_clips(tmp_path)
     resolver = make_resolver(tmp_path, clips)
+    # Seed the cache with a matching entry so precedence is actually exercised.
+    track = SimpleNamespace(title="Grim", artist="Some Band", album="", track_number=0)
+    resolver.cache.store(FLAC, track, "cache", aliases=("grim",), move=False)
 
     resolution = resolver.resolve("grim")
 
     assert resolution.source == "local"
     assert resolution.path == tmp_path / "local" / "grim.mp3"
     assert normalize(resolution.title) == "grim"
+
+
+def test_same_tick_drop_is_found_by_periodic_rescan(tmp_path, monkeypatch):
+    import musicbot.local as local_mod
+
+    clips = make_clips(tmp_path)
+    (tmp_path / "local" / "fresh.mp3").write_bytes(b"\x00" * 16)
+    # Simulate a filesystem that reports the same directory mtime after the drop.
+    monkeypatch.setattr(clips, "_current_mtime", lambda: clips._mtime)
+    assert clips.lookup("fresh") is None  # within the refresh interval
+    clips._scanned_at -= local_mod.REFRESH_INTERVAL_SECONDS + 1
+    assert clips.lookup("fresh") is not None
 
 
 def test_vanished_clip_falls_through_to_next_tier(tmp_path):
@@ -94,7 +109,7 @@ def test_vanished_clip_falls_through_to_next_tier(tmp_path):
 
     resolution = resolver.resolve("grim")
 
-    assert resolution.source != "local"
+    assert resolution.source == "library"
 
 
 def test_unknown_query_skips_local_tier(tmp_path):

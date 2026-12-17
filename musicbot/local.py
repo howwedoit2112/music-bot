@@ -12,6 +12,7 @@ without restarting the bot.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from .matching import normalize
 log = logging.getLogger(__name__)
 
 AUDIO_SUFFIXES = {".flac", ".m4a", ".mp3", ".opus", ".ogg", ".wav"}
+REFRESH_INTERVAL_SECONDS = 5.0
 
 
 @dataclass
@@ -58,11 +60,13 @@ class LocalClips:
         self.directory = Path(directory)
         self._by_key: dict[str, Clip] = {}
         self._mtime: float | None = None
+        self._scanned_at: float = 0.0
 
     # ---- indexing --------------------------------------------------------
     def scan(self) -> int:
         """(Re)read the directory. Missing dir is fine — tier is just empty."""
         self._mtime = self._current_mtime()
+        self._scanned_at = time.monotonic()
         clips: dict[str, Clip] = {}
         if not self.directory.is_dir():
             self._by_key = {}
@@ -89,7 +93,10 @@ class LocalClips:
             return None
 
     def _refresh_if_stale(self) -> None:
-        if self._current_mtime() != self._mtime:
+        # mtime can stay the same when a file lands in the same timestamp tick;
+        # a bounded periodic rescan covers that without walking on every lookup.
+        if (self._current_mtime() != self._mtime
+                or time.monotonic() - self._scanned_at >= REFRESH_INTERVAL_SECONDS):
             self.scan()
 
     # ---- lookup ----------------------------------------------------------
