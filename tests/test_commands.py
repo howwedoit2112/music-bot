@@ -1,9 +1,13 @@
 from types import SimpleNamespace
+from unittest.mock import patch
+
 import discord
 from discord.ext import commands
 import pytest
+
 from musicbot.bot import register_commands, URL_GUIDANCE, NO_VOICE
-from musicbot.state import StateStore
+from musicbot.playlists import Playlist, PlaylistError
+from musicbot.state import QueueItem, StateStore
 
 
 class FakeResponse:
@@ -25,19 +29,46 @@ class FakeFollowup:
         self.sent.append(content)
 
 
-def make_interaction(voice=None, perms=True):
+class FakePlayer:
+    def __init__(self, queued=1, skipped=0, position=1):
+        self.state = SimpleNamespace(text_channel_id=None)
+        self.queue = []
+        self.enqueue_calls = []
+        self.enqueue_items_calls = []
+        self._queued = queued
+        self._skipped = skipped
+        self._position = position
+
+    async def enqueue(self, item, channel=None):
+        self.enqueue_calls.append((item, channel))
+        return self._position
+
+    async def enqueue_items(self, items, channel=None):
+        self.enqueue_items_calls.append((list(items), channel))
+        return self._queued, self._skipped
+
+
+def make_channel():
+    return SimpleNamespace(id=55, name="Vibe Pit", members=[])
+
+
+def make_interaction(voice=None, perms=True, guild_id=1):
     return SimpleNamespace(
         response=FakeResponse(),
         followup=FakeFollowup(),
         user=SimpleNamespace(voice=voice, guild_permissions=SimpleNamespace(manage_guild=perms)),
-        guild=SimpleNamespace(id=1, voice_channels=[], voice_client=None),
+        guild=SimpleNamespace(id=guild_id, voice_channels=[], voice_client=None),
         channel_id=99,
     )
 
 
-def make_bot(tmp_path):
+def make_bot(tmp_path, player=None):
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
-    register_commands(bot, StateStore(tmp_path / "state.json"), SimpleNamespace(), 0.0)
+    resolver = SimpleNamespace(qobuz="Q", youtube="Y")
+    register_commands(bot, StateStore(tmp_path / "state.json"), resolver, 0.0)
+    bot._players = {}
+    if player is not None:
+        bot._players[1] = player
     return bot
 
 
@@ -46,19 +77,19 @@ async def test_play_defers_first(tmp_path):
     bot = make_bot(tmp_path)
     cmd = bot.tree.get_command("play")
     interaction = make_interaction(voice=None)
-    await cmd.callback(interaction, query="https://open.spotify.com/track/abc")
+    await cmd.callback(interaction, query="halo beyonce")
     assert interaction.response.calls and interaction.response.calls[0][0] == "defer"
     assert interaction.response.calls[0][1] is True  # thinking=True
 
 
 @pytest.mark.asyncio
-async def test_url_query_returns_guidance(tmp_path):
+async def test_unsupported_url_returns_guidance(tmp_path):
     bot = make_bot(tmp_path)
     cmd = bot.tree.get_command("play")
     interaction = make_interaction()
-    await cmd.callback(interaction, query="https://open.spotify.com/track/abc")
+    await cmd.callback(interaction, query="https://example.com/playlist/123")
     assert interaction.followup.sent == [URL_GUIDANCE]
-    assert "song name" in interaction.followup.sent[0].lower()
+    assert "playlist" in interaction.followup.sent[0].lower()
 
 
 @pytest.mark.asyncio
@@ -68,3 +99,105 @@ async def test_not_in_voice_says_so(tmp_path):
     interaction = make_interaction(voice=None)
     await cmd.callback(interaction, query="halo beyonce")
     assert interaction.followup.sent == [NO_VOICE]
+
+
+@pytest.mark.asyncio
+async def test_plain_query_enqueues_with_requester_channel(tmp_path):
+    player = FakePlayer(position=1)
+    bot = make_bot(tmp_path, player)
+    cmd = bot.tree.get_command("play")
+    channel = make_channel()
+    interaction = make_interaction(voice=SimpleNamespace(channel=channel))
+    await cmd.callback(interaction, query="halo beyonce")
+    assert player.enqueue_calls == [("halo beyonce", channel)]
+    assert interaction.followup.sent == ["Playing **halo beyonce**."]
+
+
+@pytest.mark.asyncio
+async def test_playlist_link_expands_and_queues(tmp_path):
+    player = FakePlayer(queued=2, skipped=0)
+    bot = make_bot(tmp_path, player)
+    cmd = bot.tree.get_command("play")
+    channel = make_channel()
+    interaction = make_interaction(voice=SimpleNamespace(channel=channel))
+    items = [
+        QueueItem("Daft Punk - One More Time", title="One More Time",
+                  artist="Daft Punk", qobuz_id=1),
+        QueueItem("Daft Punk - Aerodynamic", title="Aerodynamic",
+                  artist="Daft Punk", qobuz_id=2),
+    ]
+    seen = {}
+
+    def fake_expand(spec, limit, qobuz, youtube, spotify=None):
+        seen["spec"] = spec
+        seen["limit"] = limit
+        return Playlist("Daft Punk", items[:limit])
+
+    with patch("musicbot.bot.expand_link", fake_expand):
+        await cmd.callback(interaction, query="https://play.qobuz.com/playlist/5774278",
+                           limit=2)
+
+    assert seen["spec"].service == "qobuz" and seen["limit"] == 2
+    assert player.enqueue_items_calls == [(items, channel)]
+    reply = interaction.followup.sent[0]
+    assert "Queued 2 tracks from **Daft Punk**" in reply
+    assert "first 2 tracks" in reply
+
+
+@pytest.mark.asyncio
+async def test_playlist_link_reports_duplicates(tmp_path):
+    player = FakePlayer(queued=1, skipped=1)
+    bot = make_bot(tmp_path, player)
+    cmd = bot.tree.get_command("play")
+    interaction = make_interaction(voice=SimpleNamespace(channel=make_channel()))
+    items = [QueueItem("A - One", qobuz_id=1), QueueItem("A - Two", qobuz_id=2)]
+
+    with patch("musicbot.bot.expand_link",
+               lambda *a, **k: Playlist("List", items)):
+        await cmd.callback(interaction, query="https://play.qobuz.com/playlist/1")
+
+    reply = interaction.followup.sent[0]
+    assert "Queued 1 track from **List**" in reply
+    assert "1 duplicate skipped" in reply
+
+
+@pytest.mark.asyncio
+async def test_single_track_link_plays_item(tmp_path):
+    player = FakePlayer(position=1)
+    bot = make_bot(tmp_path, player)
+    cmd = bot.tree.get_command("play")
+    channel = make_channel()
+    interaction = make_interaction(voice=SimpleNamespace(channel=channel))
+    item = QueueItem("Daft Punk - Around the World", title="Around the World",
+                     artist="Daft Punk", qobuz_id=1065482)
+
+    with patch("musicbot.bot.expand_link",
+               lambda *a, **k: Playlist("Qobuz track", [item])):
+        await cmd.callback(interaction,
+                           query="https://play.qobuz.com/track/1065482")
+
+    assert player.enqueue_calls == [(item, channel)]
+    assert interaction.followup.sent == ["Playing **Around the World** — Daft Punk."]
+
+
+@pytest.mark.asyncio
+async def test_playlist_error_is_reported(tmp_path):
+    bot = make_bot(tmp_path, FakePlayer())
+    cmd = bot.tree.get_command("play")
+    interaction = make_interaction(voice=SimpleNamespace(channel=make_channel()))
+
+    def boom(*a, **k):
+        raise PlaylistError("YouTube: Private video")
+
+    with patch("musicbot.bot.expand_link", boom):
+        await cmd.callback(interaction, query="https://www.youtube.com/playlist?list=PL1")
+
+    assert "Private video" in interaction.followup.sent[0]
+
+
+def test_play_has_limit_option_default_50(tmp_path):
+    bot = make_bot(tmp_path)
+    cmd = bot.tree.get_command("play")
+    option = next(p for p in cmd.parameters if p.name == "limit")
+    assert option.default == 50
+    assert option.min_value == 1 and option.max_value == 100

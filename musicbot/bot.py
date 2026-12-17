@@ -12,15 +12,18 @@ import logging
 import discord
 from discord import app_commands
 
+from .links import classify_link
 from .matching import is_url
 from .player import GuildPlayer, NotConnectedToVoice
+from .playlists import PlaylistError, expand_link
 from .resolver import ResolutionFailed, Resolver
 from .state import StateStore
 
 log = logging.getLogger(__name__)
 
 URL_GUIDANCE = (
-    "I work from song names, not links — try `/play daft punk one more time`."
+    "I work from song names, and I can also take YouTube, Spotify or Qobuz "
+    "playlist and track links — try `/play daft punk one more time` or paste a link."
 )
 NO_VOICE = "You need to be in a voice channel first."
 NO_TRACK = "Nothing is playing right now."
@@ -39,12 +42,20 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
                       started_at: float) -> None:
     tree = bot.tree
 
-    @tree.command(name="play", description="Play a song by name")
-    @app_commands.describe(query="Song name, or 'artist - title'")
-    async def play(interaction: discord.Interaction, query: str) -> None:
+    @tree.command(name="play", description="Play a song by name, or a playlist/track link")
+    @app_commands.describe(
+        query="Song name, 'artist - title', or a YouTube/Spotify/Qobuz playlist or track link",
+        limit="Max tracks to add from a playlist (1-100, default 50)",
+    )
+    async def play(
+        interaction: discord.Interaction,
+        query: str,
+        limit: app_commands.Range[int, 1, 100] = 50,
+    ) -> None:
         await interaction.response.defer(thinking=True)
 
-        if is_url(query):
+        spec = classify_link(query) if is_url(query) else None
+        if is_url(query) and spec is None:
             await interaction.followup.send(URL_GUIDANCE)
             return
 
@@ -54,10 +65,48 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
 
         player = build_player(bot, interaction.guild, store, resolver)
         player.state.text_channel_id = interaction.channel_id
+        channel = interaction.user.voice.channel
         try:
-            position = await player.enqueue(query)
+            if spec is None:
+                position = await player.enqueue(query, channel=channel)
+                if position > 1:
+                    reply = f"Added **{query}** at position {position}."
+                else:
+                    reply = f"Playing **{query}**."
+            else:
+                playlist = await asyncio.to_thread(
+                    expand_link, spec, limit, resolver.qobuz, resolver.youtube
+                )
+                if not playlist.items:
+                    await interaction.followup.send("That link had no playable tracks.")
+                    return
+                if spec.kind == "track":
+                    item = playlist.items[0]
+                    position = await player.enqueue(item, channel=channel)
+                    label = f"**{item.title or item.query}**"
+                    if item.artist:
+                        label += f" — {item.artist}"
+                    if position > 1:
+                        reply = f"Added {label} at position {position}."
+                    else:
+                        reply = f"Playing {label}."
+                else:
+                    queued, skipped = await player.enqueue_items(playlist.items, channel=channel)
+                    if queued == 0 and skipped:
+                        reply = (f"All {skipped} track{'s' if skipped != 1 else ''} from "
+                                 f"**{playlist.name}** are already queued.")
+                    else:
+                        reply = f"Queued {queued} track{'s' if queued != 1 else ''} from **{playlist.name}**"
+                        if skipped:
+                            reply += f" ({skipped} duplicate{'s' if skipped != 1 else ''} skipped)"
+                        if len(playlist.items) >= limit:
+                            reply += f" — first {limit} tracks (use limit: up to 100 for more)"
+                        reply += "."
         except NotConnectedToVoice as exc:
             await interaction.followup.send(f"I couldn't join your channel — {exc}")
+            return
+        except PlaylistError as exc:
+            await interaction.followup.send(f"Couldn't read that link — {exc}")
             return
         except ResolutionFailed as exc:
             await interaction.followup.send(
@@ -69,10 +118,7 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
             await interaction.followup.send(f"Something broke: {exc}")
             return
 
-        if position > 1:
-            await interaction.followup.send(f"Added **{query}** at position {position}.")
-        else:
-            await interaction.followup.send(f"Playing **{query}**.")
+        await interaction.followup.send(reply)
 
     @tree.command(name="skip", description="Skip the current track")
     async def skip(interaction: discord.Interaction) -> None:
@@ -138,6 +184,24 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
         player = build_player(bot, interaction.guild, store, resolver)
         await player.stop()
         await interaction.followup.send("Stopped and cleared.")
+
+    @tree.command(name="clips", description="List the named local clips (/play <name>)")
+    async def clips_cmd(interaction: discord.Interaction) -> None:
+        clips = resolver.clips.all() if resolver.clips else []
+        if not clips:
+            where = resolver.clips.directory if resolver.clips else "the bot's local/ folder"
+            await interaction.response.send_message(
+                f"No local clips yet — drop an audio file into {where}",
+                ephemeral=True,
+            )
+            return
+        names = sorted(clip.name for clip in clips)
+        lines = [f"• `{name}`" for name in names[:40]]
+        extra = "" if len(names) <= 40 else f"\n…and {len(names) - 40} more"
+        await interaction.response.send_message(
+            "Local clips — `/play <name>`:\n" + "\n".join(lines) + extra,
+            ephemeral=True,
+        )
 
     @tree.command(name="refresh", description="Rebuild the local library index")
     async def refresh(interaction: discord.Interaction) -> None:
