@@ -31,6 +31,7 @@ class Config:
     music_dir: Path
     cache_dir: Path
     data_dir: Path
+    local_dir: Path
     log_dir: Path
     discord_token: str
     cache_cap_gb: int
@@ -83,8 +84,9 @@ def load_config(root: Path) -> Config:
 
     cache_dir = root / "cache"
     data_dir = root / "data"
+    local_dir = Path(str(config_json.get("local_dir") or (root / "local")))
     log_dir = root / "logs"
-    for directory in (cache_dir, data_dir, log_dir):
+    for directory in (cache_dir, data_dir, local_dir, log_dir):
         directory.mkdir(parents=True, exist_ok=True)
 
     return Config(
@@ -92,6 +94,7 @@ def load_config(root: Path) -> Config:
         music_dir=music_dir,
         cache_dir=cache_dir,
         data_dir=data_dir,
+        local_dir=local_dir,
         log_dir=log_dir,
         discord_token=token,
         cache_cap_gb=int(config_json.get("cache_cap_gb") or 50),

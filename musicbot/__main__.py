@@ -13,8 +13,10 @@ from .bot import build_player, register_commands
 from .cache import Cache
 from .config import load_config
 from .library import Library
+from .local import LocalClips
 from .logging_setup import setup_logging
 from .qobuz import QobuzClient
+from .reaction_roles import ReactionRoles
 from .resolver import Resolver
 from .state import StateStore
 from .youtube import YouTubeSource
@@ -23,12 +25,14 @@ log = logging.getLogger("musicbot")
 
 
 class MusicBot(commands.Bot):
-    def __init__(self, *, store: StateStore, resolver: Resolver, started_at: float, **kwargs):
+    def __init__(self, *, store: StateStore, resolver: Resolver, started_at: float,
+                 reaction_roles: ReactionRoles | None = None, **kwargs):
         super().__init__(command_prefix=commands.when_mentioned, **kwargs)
         self._players: dict[int, object] = {}
         self._store = store
         self._resolver = resolver
         self._started_at = started_at
+        self._reaction_roles = reaction_roles or ReactionRoles(Path.cwd())
 
     async def setup_hook(self) -> None:
         register_commands(self, self._store, self._resolver, self._started_at)
@@ -69,6 +73,12 @@ class MusicBot(commands.Bot):
                 except discord.DiscordException:
                     log.warning("could not announce queue restore in guild %s", guild.id)
 
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
+        await self._reaction_roles.handle(self, payload, True)
+
+    async def on_raw_reaction_remove(self, payload: discord.RawReactionActionEvent) -> None:
+        await self._reaction_roles.handle(self, payload, False)
+
     async def on_voice_state_update(self, member, before, after) -> None:
         """Leave ~2 minutes after the channel empties."""
         if member.bot:
@@ -96,13 +106,27 @@ def main(root: Path | None = None) -> None:
     config = load_config(root)
     setup_logging(config.log_dir)
 
+    # A polluted PYTHONPATH (e.g. launched from a Hermes shell) shadows the
+    # project venv: discord.py loads from elsewhere without voice support.
+    venv_root = (root / ".venv").resolve()
+    discord_path = Path(discord.__file__).resolve()
+    if venv_root not in discord_path.parents:
+        log.critical(
+            "discord.py loaded from %s, not the project venv %s — "
+            "PYTHONPATH is shadowing it; launch with a clean environment",
+            discord_path, venv_root,
+        )
+        raise SystemExit(1)
+
     cache = Cache(config.cache_dir, config.cache_cap_gb)
     library = Library(config.music_dir, config.data_dir / "library_index.json")
     if not library.load():
         log.info("no library index yet — building in background")
     qobuz = QobuzClient(config.qobuz)
     youtube = YouTubeSource(config.data_dir / "yt-work")
-    resolver = Resolver(cache, library, qobuz, youtube, log)
+    clips = LocalClips(config.local_dir)
+    log.info("local clips indexed: %d", clips.scan())
+    resolver = Resolver(cache, library, qobuz, youtube, log, clips=clips)
     store = StateStore(config.data_dir / "state.json")
 
     log.info("qobuz token health: %s", "OK" if qobuz.health() else "EXPIRED")
@@ -114,6 +138,7 @@ def main(root: Path | None = None) -> None:
 
     bot = MusicBot(
         store=store, resolver=resolver, started_at=started_at,
+        reaction_roles=ReactionRoles(root),
         intents=intents, activity=discord.Game(name="/play"),
     )
 

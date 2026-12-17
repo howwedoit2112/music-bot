@@ -1,5 +1,6 @@
 {
   "music_dir": "//192.168.50.28/Media/Music",
   "cache_cap_gb": 50,
-  "discord_token": ""
+  "discord_token": "",
+  "local_dir": "D:\\AISHIT\\music-bot\\local"
 }

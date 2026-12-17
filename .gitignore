@@ -2,6 +2,7 @@
 qobuz.json
 token.txt
 cache/
+local/
 data/
 logs/
 tests/fixtures/library/*.flac
