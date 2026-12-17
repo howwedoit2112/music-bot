@@ -97,6 +97,7 @@ def test_same_tick_drop_is_found_by_periodic_rescan(tmp_path, monkeypatch):
     (tmp_path / "local" / "fresh.mp3").write_bytes(b"\x00" * 16)
     # Simulate a filesystem that reports the same directory mtime after the drop.
     monkeypatch.setattr(clips, "_current_mtime", lambda: clips._mtime)
+    clips._scanned_at = local_mod.time.monotonic()
     assert clips.lookup("fresh") is None  # within the refresh interval
     clips._scanned_at -= local_mod.REFRESH_INTERVAL_SECONDS + 1
     assert clips.lookup("fresh") is not None
