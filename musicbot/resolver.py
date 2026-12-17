@@ -26,6 +26,10 @@ from .state import QueueItem
 from .youtube import YouTubeSource, YouTubeUnavailable
 
 
+def _coerce(value: "QueueItem | str") -> QueueItem:
+    return value if isinstance(value, QueueItem) else QueueItem(str(value or ""))
+
+
 class ResolutionFailed(RuntimeError):
     """Every tier failed. ``reasons`` explains each one."""
 
@@ -91,6 +95,7 @@ class Resolver:
     # ---- tiers -----------------------------------------------------------
     def _from_local(self, item: QueueItem) -> Resolution | None:
         """A named clip beats cache, library, Qobuz and YouTube alike."""
+        item = _coerce(item)
         if self.clips is None:
             return None
         for key in (item.query, item.title):
@@ -106,6 +111,7 @@ class Resolver:
         return None
 
     def _from_cache(self, item: QueueItem) -> Resolution | None:
+        item = _coerce(item)
         for key in self._aliases(item):
             hit = self.cache.lookup(key)
             if hit is not None:
@@ -113,6 +119,7 @@ class Resolver:
         return None
 
     def _from_library(self, item: QueueItem) -> Resolution | None:
+        item = _coerce(item)
         if not self.library.available:
             return None
         hits = self.library.search(item.query)
@@ -126,6 +133,7 @@ class Resolver:
         return Resolution(entry.path, "library", entry.title, entry.artist, entry.duration)
 
     def _from_qobuz(self, item: QueueItem) -> Resolution | None:
+        item = _coerce(item)
         if item.qobuz_id is not None:
             chosen = self.qobuz.get_track(item.qobuz_id)
         else:
@@ -143,6 +151,7 @@ class Resolver:
         return Resolution(entry.path, "qobuz", entry.title, entry.artist, entry.duration)
 
     def _from_youtube(self, item: QueueItem) -> Resolution | None:
+        item = _coerce(item)
         if not self.youtube.probe():
             raise YouTubeUnavailable("yt-dlp probe failed")
         if item.youtube_url:
