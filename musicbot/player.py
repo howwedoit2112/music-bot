@@ -14,6 +14,7 @@ import logging
 import time
 from collections import deque
 from pathlib import Path
+from typing import Sequence
 
 import discord
 
@@ -49,6 +50,9 @@ class GuildPlayer:
         self._lock = asyncio.Lock()
         self._current: Resolution | None = None
         self._volume = max(0, min(200, int(self.state.volume or 100)))
+        self._prefetched: tuple[QueueItem, Resolution] | None = None
+        self._prefetch_task: asyncio.Task | None = None
+        self._prefetch_item: QueueItem | None = None
 
     # ---- persistence -----------------------------------------------------
     def _persist(self) -> None:
@@ -60,14 +64,7 @@ class GuildPlayer:
         self.state_store.save(states)
 
     # ---- queue -----------------------------------------------------------
-    def enqueue_query(self, query: "str | QueueItem") -> int:
-        """Queue a query/item synchronously and return its 1-based position."""
-        if isinstance(query, QueueItem):
-            item = query
-        else:
-            item = QueueItem((query or "").strip())
-        if not str(item).strip():
-            raise ValueError("empty query")
+    def _position_of(self, item: QueueItem) -> int | None:
         for index, queued in enumerate(self.queue, start=1):
             if str(queued).lower() == str(item).lower():
                 return index
@@ -75,17 +72,48 @@ class GuildPlayer:
                 return index
             if item.youtube_url and queued.youtube_url == item.youtube_url:
                 return index
+        return None
+
+    def enqueue_query(self, query: "str | QueueItem") -> int:
+        """Queue a query/item synchronously and return its 1-based position."""
+        item = query if isinstance(query, QueueItem) else QueueItem((query or "").strip())
+        if not str(item).strip():
+            raise ValueError("empty query")
+        existing = self._position_of(item)
+        if existing is not None:
+            return existing
         self.queue.append(item)
         self._persist()
         return len(self.queue)
 
-    async def enqueue(self, query: str) -> int:
+    async def enqueue(self, query: "str | QueueItem", channel=None) -> int:
         async with self._lock:
             position = self.enqueue_query(query)
-            voice = await self._ensure_voice()
+            voice = await self._ensure_voice(channel)
             if voice and not voice.is_playing() and not voice.is_paused():
                 await self._advance()
             return position
+
+    async def enqueue_items(self, items: Sequence[QueueItem], channel=None) -> tuple[int, int]:
+        """Queue several items at once. Returns (queued, skipped_duplicates)."""
+        async with self._lock:
+            queued = 0
+            skipped = 0
+            for raw in items:
+                item = raw if isinstance(raw, QueueItem) else QueueItem(str(raw))
+                if not str(item).strip():
+                    continue
+                if self._position_of(item) is not None:
+                    skipped += 1
+                    continue
+                self.queue.append(item)
+                queued += 1
+            if queued:
+                self._persist()
+            voice = await self._ensure_voice(channel)
+            if voice and not voice.is_playing() and not voice.is_paused():
+                await self._advance()
+            return queued, skipped
 
     async def skip(self) -> None:
         voice = self.guild.voice_client
@@ -97,6 +125,11 @@ class GuildPlayer:
     async def stop(self) -> None:
         self.queue.clear()
         self._current = None
+        self._prefetched = None
+        if self._prefetch_task and not self._prefetch_task.done():
+            self._prefetch_task.cancel()
+        self._prefetch_task = None
+        self._prefetch_item = None
         self._persist()
         voice = self.guild.voice_client
         if voice:
@@ -112,15 +145,15 @@ class GuildPlayer:
         return self._volume
 
     # ---- voice -----------------------------------------------------------
-    async def _ensure_voice(self) -> discord.VoiceClient | None:
-        channel = None
-        for vc in self.guild.voice_channels:
-            for member in vc.members:
-                if not member.bot:
-                    channel = vc
+    async def _ensure_voice(self, channel=None) -> discord.VoiceClient | None:
+        if channel is None:
+            for vc in self.guild.voice_channels:
+                for member in vc.members:
+                    if not member.bot:
+                        channel = vc
+                        break
+                if channel:
                     break
-            if channel:
-                break
         if channel is None:
             return self.guild.voice_client
 
@@ -178,22 +211,67 @@ class GuildPlayer:
         return False
 
     # ---- playback --------------------------------------------------------
+    async def _take_prefetched(self, item: QueueItem) -> Resolution | None:
+        """Consume the prefetched resolution if it is for ``item``."""
+        if self._prefetched is not None and self._prefetched[0] is item:
+            resolution = self._prefetched[1]
+            self._prefetched = None
+            return resolution
+        task = self._prefetch_task
+        if task is not None and self._prefetch_item is item and not task.done():
+            try:
+                await task
+            except Exception:  # noqa: BLE001 - prefetch failure is retried below
+                pass
+            if self._prefetched is not None and self._prefetched[0] is item:
+                resolution = self._prefetched[1]
+                self._prefetched = None
+                return resolution
+        return None
+
+    def _schedule_prefetch(self) -> None:
+        """Resolve the next queued track while the current one plays."""
+        if len(self.queue) < 2:
+            return
+        upcoming = self.queue[1]
+        if self._prefetched is not None and self._prefetched[0] is upcoming:
+            return
+        if (self._prefetch_task is not None and self._prefetch_item is upcoming
+                and not self._prefetch_task.done()):
+            return
+        self._prefetch_item = upcoming
+        self._prefetch_task = asyncio.create_task(self._prefetch(upcoming))
+
+    async def _prefetch(self, item: QueueItem) -> None:
+        try:
+            resolution = await asyncio.to_thread(self.resolver.resolve_item, item)
+        except Exception as exc:  # noqa: BLE001 - logged; _advance retries/skips
+            self.log.info("prefetch failed for %r: %s", str(item), exc)
+            return
+        self._prefetched = (item, resolution)
+
     async def _advance(self) -> None:
         if not self.queue:
             self._current = None
             self._persist()
             return
 
-        query = self.queue[0]
-        try:
-            resolution = await asyncio.to_thread(self.resolver.resolve, query)
-        except ResolutionFailed as exc:
-            self.queue.popleft()
-            self._persist()
-            self._notice(f"Couldn't play **{query}** — {exc.reasons[0] if exc.reasons else 'unknown reason'}")
-            if self.queue:
-                await self._advance()
-            return
+        item = self.queue[0]
+        query = str(item)
+        resolution = await self._take_prefetched(item)
+        if resolution is None:
+            try:
+                resolution = await asyncio.to_thread(self.resolver.resolve_item, item)
+            except ResolutionFailed as exc:
+                self.queue.popleft()
+                self._persist()
+                self._notice(f"Couldn't play **{query}** — {exc.reasons[0] if exc.reasons else 'unknown reason'}")
+                if self.queue:
+                    await self._advance()
+                else:
+                    self._current = None
+                    self._persist()
+                return
 
         self._current = resolution
         voice = self.guild.voice_client
@@ -238,6 +316,7 @@ class GuildPlayer:
         else:
             self._notice(f"▶ **{resolution.title}** — {resolution.artist or 'unknown'} "
                          f"({resolution.source}, {resolution.duration:.0f}s)")
+        self._schedule_prefetch()
 
     def _after(self, error: Exception | None) -> None:
         """ffmpeg's completion callback. Never block here."""

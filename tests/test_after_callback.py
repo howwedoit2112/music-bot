@@ -20,6 +20,9 @@ class FakeResolver:
     def resolve(self, query):
         return Resolution(FLAC, "cache", query, "artist", 3.0)
 
+    def resolve_item(self, item):
+        return self.resolve(str(item))
+
 
 @pytest.mark.asyncio
 async def test_error_pops_and_notifies(tmp_path):
