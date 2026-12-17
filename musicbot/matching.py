@@ -17,6 +17,17 @@ VARIANTS = re.compile(
 )
 _URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
+_VIDEO_NOISE = re.compile(
+    r"\s*[\(\[]\s*(?:official\s+)?(?:music\s+)?"
+    r"(?:video|audio|lyric[s]?(?:\s+video)?|visualizer|hd|hq|4k|"
+    r"remaster(?:ed)?(?:\s+\d{4})?|explicit)\s*[\)\]]",
+    re.IGNORECASE,
+)
+
+
+def clean_title(title: str) -> str:
+    """Strip YouTube noise like "(Official Video)" from a title."""
+    return re.sub(r"\s+", " ", _VIDEO_NOISE.sub(" ", title or "")).strip(" -")
 
 
 class Scorable(Protocol):
