@@ -87,6 +87,24 @@ class MusicBot(commands.Bot):
                 except discord.DiscordException:
                     log.warning("could not announce queue restore in guild %s", guild.id)
 
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        """Sync slash commands the moment the bot is added to a new server.
+
+        Guild-scoped sync is instant; without this the new guild has no
+        commands until the next restart, which reads like "the bot was added
+        but the command doesn't work".
+        """
+        log.info("joined guild %s (%s) — now in %d guilds", guild.name, guild.id, len(self.guilds))
+        try:
+            self.tree.copy_global_to(guild=guild)
+            synced = await self.tree.sync(guild=guild)
+            log.info("synced %d slash commands to guild %s", len(synced), guild.id)
+        except Exception:
+            log.exception("guild command sync failed for %s", guild.id)
+
+    async def on_guild_remove(self, guild: discord.Guild) -> None:
+        log.info("removed from guild %s (%s) — now in %d guilds", guild.name, guild.id, len(self.guilds))
+
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
         await self._reaction_roles.handle(self, payload, True)
 
