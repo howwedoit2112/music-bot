@@ -35,6 +35,15 @@ def test_duplicate_query_not_queued_twice(tmp_path):
     assert list(p.queue) == ["halo"]
 
 
+def test_duplicate_qobuz_track_not_queued_twice(tmp_path):
+    from musicbot.state import QueueItem
+
+    p = make_player(tmp_path)
+    p.enqueue_query(QueueItem("Artist - Title", qobuz_id=42))
+    assert p.enqueue_query(QueueItem("Different Label", qobuz_id=42)) == 1
+    assert len(p.queue) == 1
+
+
 def test_queue_survives_new_player_instance(tmp_path):
     p = make_player(tmp_path)
     p.enqueue_query("one")

@@ -18,7 +18,7 @@ from pathlib import Path
 import discord
 
 from .resolver import Resolution, ResolutionFailed, Resolver
-from .state import GuildState, StateStore
+from .state import GuildState, QueueItem, StateStore
 
 log = logging.getLogger(__name__)
 
@@ -60,15 +60,22 @@ class GuildPlayer:
         self.state_store.save(states)
 
     # ---- queue -----------------------------------------------------------
-    def enqueue_query(self, query: str) -> int:
-        """Queue a query synchronously and return its 1-based position."""
-        cleaned = (query or "").strip()
-        if not cleaned:
+    def enqueue_query(self, query: "str | QueueItem") -> int:
+        """Queue a query/item synchronously and return its 1-based position."""
+        if isinstance(query, QueueItem):
+            item = query
+        else:
+            item = QueueItem((query or "").strip())
+        if not str(item).strip():
             raise ValueError("empty query")
         for index, queued in enumerate(self.queue, start=1):
-            if queued.lower() == cleaned.lower():
+            if str(queued).lower() == str(item).lower():
                 return index
-        self.queue.append(cleaned)
+            if item.qobuz_id is not None and queued.qobuz_id == item.qobuz_id:
+                return index
+            if item.youtube_url and queued.youtube_url == item.youtube_url:
+                return index
+        self.queue.append(item)
         self._persist()
         return len(self.queue)
 
@@ -226,8 +233,11 @@ class GuildPlayer:
             getattr(conn, "ip", None), getattr(conn, "port", None),
             "yes" if getattr(conn, "ws", None) else "NONE",
         )
-        self._notice(f"▶ **{resolution.title}** — {resolution.artist or 'unknown'} "
-                     f"({resolution.source}, {resolution.duration:.0f}s)")
+        if resolution.source == "local":
+            self._notice(f"▶ **{resolution.title}** (local clip, {resolution.duration:.0f}s)")
+        else:
+            self._notice(f"▶ **{resolution.title}** — {resolution.artist or 'unknown'} "
+                         f"({resolution.source}, {resolution.duration:.0f}s)")
 
     def _after(self, error: Exception | None) -> None:
         """ffmpeg's completion callback. Never block here."""
