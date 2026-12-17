@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 from .cache import probe
-from .matching import clean_title as _clean_title
+from .matching import clean_title as _clean_title, normalize
 from .state import QueueItem
 
 log = logging.getLogger(__name__)
@@ -91,7 +91,11 @@ class YouTubeSource:
                          or entry.get("artist") or "").strip()
             duration = float(entry.get("duration") or 0.0)
             clean = _clean_title(title)
-            query = f"{artist} - {clean}" if artist else clean
+            artist_norm = normalize(artist)
+            if artist and artist_norm and artist_norm not in normalize(clean):
+                query = f"{artist} - {clean}"
+            else:
+                query = clean
             items.append(QueueItem(
                 query, title=title, artist=artist, duration=duration,
                 youtube_url=str(entry.get("webpage_url")

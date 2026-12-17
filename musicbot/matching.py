@@ -18,9 +18,10 @@ VARIANTS = re.compile(
 _URL = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
 _VIDEO_NOISE = re.compile(
-    r"\s*[\(\[]\s*(?:official\s+)?(?:music\s+)?"
-    r"(?:video|audio|lyric[s]?(?:\s+video)?|visualizer|hd|hq|4k|"
-    r"remaster(?:ed)?(?:\s+\d{4})?|explicit)\s*[\)\]]",
+    r"\s*[\(\[]\s*(?:official\s+|oficial\s+|music\s+)*"
+    r"(?:video|audio|lyric[s]?(?:\s+video)?|visualizer|performance\s+video|"
+    r"hd|hq|4k|remaster(?:ed)?(?:\s+\d{4})?|explicit)"
+    r"(?:\s+(?:oficial|official|video|lyric))*\s*[\)\]]",
     re.IGNORECASE,
 )
 

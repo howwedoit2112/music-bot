@@ -77,6 +77,9 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
                 playlist = await asyncio.to_thread(
                     expand_link, spec, limit, resolver.qobuz, resolver.youtube
                 )
+                log.info("expanded %s %s %s -> %d tracks (%s)",
+                         spec.service, spec.kind, spec.source_id,
+                         len(playlist.items), playlist.name)
                 if not playlist.items:
                     await interaction.followup.send("That link had no playable tracks.")
                     return

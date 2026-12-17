@@ -60,6 +60,17 @@ def test_youtube_list_entries_builds_queue_items(tmp_path, monkeypatch):
     assert "--playlist-end" in calls[0] and "5" in calls[0]
 
 
+def test_youtube_playlist_does_not_duplicate_artist_in_query(tmp_path, monkeypatch):
+    payload = {"_type": "playlist", "title": "Mix", "entries": [
+        {"id": "v1", "title": "BELLAKEO (Video Oficial) - Peso Pluma, Anitta",
+         "channel": "Peso Pluma", "duration": 235},
+    ]}
+    monkeypatch.setattr("musicbot.youtube.subprocess.run",
+                        lambda *a, **k: FakeRun(stdout=json.dumps(payload)))
+    _, items = YouTubeSource(tmp_path).list_entries("https://www.youtube.com/playlist?list=PL1", 5)
+    assert items[0].query == "BELLAKEO - Peso Pluma, Anitta"
+
+
 def test_youtube_single_video_returns_one_item(tmp_path, monkeypatch):
     monkeypatch.setattr("musicbot.youtube.subprocess.run",
                         lambda *a, **k: FakeRun(stdout=json.dumps(YT_VIDEO)))

@@ -178,3 +178,6 @@ def test_clean_title_strips_youtube_noise():
     assert clean_title("Harder Better Faster (Lyric Video)") == "Harder Better Faster"
     assert clean_title("Song (Official Music Video)") == "Song"
     assert clean_title("Normal Song") == "Normal Song"
+    assert clean_title("BELLAKEO (Video Oficial) - Peso Pluma, Anitta") == "BELLAKEO - Peso Pluma, Anitta"
+    assert clean_title("FN8 ( Video Lyric )") == "FN8"
+    assert clean_title("POR EL CONTRARIO (Performance Video) ft. X") == "POR EL CONTRARIO ft. X"
