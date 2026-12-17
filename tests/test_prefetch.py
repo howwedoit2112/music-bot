@@ -117,7 +117,7 @@ async def test_prefetch_resolves_next_track_and_advance_reuses_it(tmp_path):
     player.enqueue_query(QueueItem("A - Two", title="Two", artist="A"))
 
     await player._advance()
-    await asyncio.sleep(0.05)  # let the prefetch task run
+    await player._prefetch_task  # let the prefetch task run
 
     assert resolver.calls == ["A - One", "A - Two"]
     assert player._prefetched is not None
@@ -138,12 +138,30 @@ async def test_prefetch_failure_does_not_wedge_queue(tmp_path):
     player.enqueue_query(QueueItem("A - Bad", title="Bad", artist="A"))
 
     await player._advance()
-    await asyncio.sleep(0.05)
+    await player._prefetch_task
     await player._on_track_done(None)
 
     assert list(player.queue) == []
     assert any("Couldn't play" in notice for notice in player.notices)
     assert player._current is None
+
+
+@pytest.mark.asyncio
+async def test_enqueue_while_playing_prefetches_next(tmp_path):
+    resolver = FakeResolver(tmp_path / "a.flac")
+    player, guild = make_player(tmp_path, resolver)
+    guild.voice_client = FakeVoice()
+    player.enqueue_query(QueueItem("A - One", title="One", artist="A"))
+    await player._advance()  # One is now playing; queue has only one track
+    assert resolver.calls == ["A - One"]
+
+    await player.enqueue(QueueItem("A - Two", title="Two", artist="A"))
+    assert player._prefetch_task is not None
+    await player._prefetch_task
+
+    assert resolver.calls == ["A - One", "A - Two"]
+    assert player._prefetched is not None
+    assert player._prefetched[0] is player.queue[1]
 
 
 @pytest.mark.asyncio

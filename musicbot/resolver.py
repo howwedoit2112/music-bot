@@ -114,8 +114,12 @@ class Resolver:
         item = _coerce(item)
         for key in self._aliases(item):
             hit = self.cache.lookup(key)
-            if hit is not None:
-                return Resolution(hit.path, "cache", hit.title, hit.artist, hit.duration)
+            if hit is None:
+                continue
+            if (item.duration > 0 and hit.duration > 0
+                    and abs(hit.duration - item.duration) > item.duration * 0.15):
+                continue
+            return Resolution(hit.path, "cache", hit.title, hit.artist, hit.duration)
         return None
 
     def _from_library(self, item: QueueItem) -> Resolution | None:

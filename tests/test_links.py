@@ -12,6 +12,8 @@ CASES = [
     ("https://www.youtube.com/watch?v=fOT0BUpITw8", ("youtube", "track", "fOT0BUpITw8")),
     ("https://youtu.be/fOT0BUpITw8", ("youtube", "track", "fOT0BUpITw8")),
     ("https://youtu.be/fOT0BUpITw8?t=42", ("youtube", "track", "fOT0BUpITw8")),
+    ("https://youtu.be/fOT0BUpITw8?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI",
+     ("youtube", "playlist", "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")),
     ("https://music.youtube.com/watch?v=fOT0BUpITw8", ("youtube", "track", "fOT0BUpITw8")),
     ("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc",
      ("spotify", "playlist", "37i9dQZF1DXcBWIGoYBM5M")),

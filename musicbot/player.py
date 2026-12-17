@@ -92,6 +92,8 @@ class GuildPlayer:
             voice = await self._ensure_voice(channel)
             if voice and not voice.is_playing() and not voice.is_paused():
                 await self._advance()
+            elif voice:
+                self._schedule_prefetch()
             return position
 
     async def enqueue_items(self, items: Sequence[QueueItem], channel=None) -> tuple[int, int]:
@@ -113,6 +115,8 @@ class GuildPlayer:
             voice = await self._ensure_voice(channel)
             if voice and not voice.is_playing() and not voice.is_paused():
                 await self._advance()
+            elif voice:
+                self._schedule_prefetch()
             return queued, skipped
 
     async def skip(self) -> None:

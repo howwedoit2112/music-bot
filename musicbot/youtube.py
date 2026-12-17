@@ -51,8 +51,8 @@ class YouTubeSource:
             self._probe_result = False
         return self._probe_result
 
-    def list_entries(self, url: str, limit: int) -> tuple[str, list[QueueItem]]:
-        """Expand a playlist (or single video) URL to QueueItems without downloading."""
+    def list_entries(self, url: str, limit: int) -> tuple[str, list[QueueItem], int | None]:
+        """Expand a playlist (or single video) URL to (name, items, total)."""
         command = [
             sys.executable, "-m", "yt_dlp",
             "--flat-playlist", "-J",
@@ -76,10 +76,13 @@ class YouTubeSource:
         if payload.get("_type") == "playlist":
             name = str(payload.get("title") or "YouTube playlist")
             entries = payload.get("entries") or []
+            raw_total = payload.get("playlist_count")
+            total = int(raw_total) if raw_total else None
         else:
             # Single video: yt-dlp returns the video object itself.
             name = str(payload.get("title") or "YouTube video")
             entries = [payload]
+            total = 1
 
         items: list[QueueItem] = []
         for entry in entries[:limit]:
@@ -97,12 +100,12 @@ class YouTubeSource:
             else:
                 query = clean
             items.append(QueueItem(
-                query, title=title, artist=artist, duration=duration,
+                query, title=clean, artist=artist, duration=duration,
                 youtube_url=str(entry.get("webpage_url")
                                 or f"https://www.youtube.com/watch?v={video_id}"),
                 origin=name,
             ))
-        return name, items
+        return name, items, total
 
     def fetch(self, query: str) -> Path:
         return self._download(f"ytsearch1:{query}")

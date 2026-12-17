@@ -54,7 +54,7 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
     ) -> None:
         await interaction.response.defer(thinking=True)
 
-        spec = classify_link(query) if is_url(query) else None
+        spec = classify_link(query)
         if is_url(query) and spec is None:
             await interaction.followup.send(URL_GUIDANCE)
             return
@@ -102,8 +102,13 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
                         reply = f"Queued {queued} track{'s' if queued != 1 else ''} from **{playlist.name}**"
                         if skipped:
                             reply += f" ({skipped} duplicate{'s' if skipped != 1 else ''} skipped)"
-                        if len(playlist.items) >= limit:
-                            reply += f" — first {limit} tracks (use limit: up to 100 for more)"
+                        if playlist.total and playlist.total > len(playlist.items):
+                            reply += f" — first {len(playlist.items)} of {playlist.total} tracks"
+                            if len(playlist.items) >= limit:
+                                reply += " (use limit: up to 100 for more)"
+                        elif len(playlist.items) >= limit:
+                            reply += (f" — up to {limit} tracks "
+                                      "(use limit: up to 100 for more)")
                         reply += "."
         except NotConnectedToVoice as exc:
             await interaction.followup.send(f"I couldn't join your channel — {exc}")
@@ -199,10 +204,18 @@ def register_commands(bot: discord.Client, store: StateStore, resolver: Resolver
             )
             return
         names = sorted(clip.name for clip in clips)
-        lines = [f"• `{name}`" for name in names[:40]]
-        extra = "" if len(names) <= 40 else f"\n…and {len(names) - 40} more"
+        header = "Local clips — `/play <name>`:\n"
+        lines: list[str] = []
+        budget = 1900 - len(header)
+        for name in names[:40]:
+            line = f"• `{name}`"
+            if lines and len(line) + 1 > budget:
+                break
+            lines.append(line)
+            budget -= len(line) + 1
+        extra = "" if len(lines) == len(names) else f"\n…and {len(names) - len(lines)} more"
         await interaction.response.send_message(
-            "Local clips — `/play <name>`:\n" + "\n".join(lines) + extra,
+            header + "\n".join(lines) + extra,
             ephemeral=True,
         )
 

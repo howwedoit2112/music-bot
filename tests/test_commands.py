@@ -62,9 +62,9 @@ def make_interaction(voice=None, perms=True, guild_id=1):
     )
 
 
-def make_bot(tmp_path, player=None):
+def make_bot(tmp_path, player=None, resolver=None):
     bot = commands.Bot(command_prefix="!", intents=discord.Intents.none())
-    resolver = SimpleNamespace(qobuz="Q", youtube="Y")
+    resolver = resolver or SimpleNamespace(qobuz="Q", youtube="Y")
     register_commands(bot, StateStore(tmp_path / "state.json"), resolver, 0.0)
     bot._players = {}
     if player is not None:
@@ -131,7 +131,7 @@ async def test_playlist_link_expands_and_queues(tmp_path):
     def fake_expand(spec, limit, qobuz, youtube, spotify=None):
         seen["spec"] = spec
         seen["limit"] = limit
-        return Playlist("Daft Punk", items[:limit])
+        return Playlist("Daft Punk", items[:limit], total=5)
 
     with patch("musicbot.bot.expand_link", fake_expand):
         await cmd.callback(interaction, query="https://play.qobuz.com/playlist/5774278",
@@ -141,7 +141,7 @@ async def test_playlist_link_expands_and_queues(tmp_path):
     assert player.enqueue_items_calls == [(items, channel)]
     reply = interaction.followup.sent[0]
     assert "Queued 2 tracks from **Daft Punk**" in reply
-    assert "first 2 tracks" in reply
+    assert "first 2 of 5 tracks" in reply
 
 
 @pytest.mark.asyncio
@@ -181,6 +181,40 @@ async def test_single_track_link_plays_item(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_spotify_uri_reaches_classifier(tmp_path):
+    player = FakePlayer(position=1)
+    bot = make_bot(tmp_path, player)
+    cmd = bot.tree.get_command("play")
+    channel = make_channel()
+    interaction = make_interaction(voice=SimpleNamespace(channel=channel))
+    item = QueueItem("Artist - Song", title="Song", artist="Artist",
+                     spotify_uri="spotify:track:aaa")
+
+    with patch("musicbot.bot.expand_link",
+               lambda *a, **k: Playlist("Spotify track", [item])):
+        await cmd.callback(interaction, query="spotify:track:aaa")
+
+    assert player.enqueue_calls == [(item, channel)]
+    assert interaction.followup.sent == ["Playing **Song** — Artist."]
+
+
+@pytest.mark.asyncio
+async def test_playlist_unknown_total_uses_soft_cap_wording(tmp_path):
+    player = FakePlayer(queued=2, skipped=0)
+    bot = make_bot(tmp_path, player)
+    cmd = bot.tree.get_command("play")
+    interaction = make_interaction(voice=SimpleNamespace(channel=make_channel()))
+    items = [QueueItem("A - One", qobuz_id=1), QueueItem("A - Two", qobuz_id=2)]
+
+    with patch("musicbot.bot.expand_link",
+               lambda *a, **k: Playlist("List", items)):
+        await cmd.callback(interaction, query="https://open.spotify.com/playlist/abc", limit=2)
+
+    reply = interaction.followup.sent[0]
+    assert "up to 2 tracks" in reply
+
+
+@pytest.mark.asyncio
 async def test_playlist_error_is_reported(tmp_path):
     bot = make_bot(tmp_path, FakePlayer())
     cmd = bot.tree.get_command("play")
@@ -193,6 +227,23 @@ async def test_playlist_error_is_reported(tmp_path):
         await cmd.callback(interaction, query="https://www.youtube.com/playlist?list=PL1")
 
     assert "Private video" in interaction.followup.sent[0]
+
+
+@pytest.mark.asyncio
+async def test_clips_message_fits_discord_limit_with_long_names(tmp_path):
+    long_clips = [SimpleNamespace(name="x" * 200) for _ in range(40)]
+    resolver = SimpleNamespace(
+        clips=SimpleNamespace(all=lambda: long_clips, directory="local"),
+        qobuz="Q", youtube="Y",
+    )
+    bot = make_bot(tmp_path, resolver=resolver)
+    cmd = bot.tree.get_command("clips")
+    interaction = make_interaction()
+    await cmd.callback(interaction)
+
+    content = interaction.response.calls[0][1]
+    assert len(content) <= 2000
+    assert "more" in content
 
 
 def test_play_has_limit_option_default_50(tmp_path):

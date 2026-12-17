@@ -80,10 +80,11 @@ library → Qobuz → YouTube), without the usual pause between songs.
 
 ### 2. Queue model — `musicbot/state.py`
 
-`QueueItem` dataclass (JSON dict on disk):
+`QueueItem` is a `str` subclass: the string value is `query` (display + fallback search text,
+`"Artist - Title"`), and the metadata lives in attributes / `to_dict()`:
 ```
-query: str              # display + fallback search text, "Artist - Title"
-title: str = ""
+query: str              # str(item); display + fallback search text
+title: str = ""         # cleaned title for YouTube entries (noise suffix stripped)
 artist: str = ""
 duration: float = 0.0
 qobuz_id: int | None = None
@@ -91,9 +92,10 @@ youtube_url: str | None = None
 spotify_uri: str | None = None
 origin: str | None = None   # playlist name, if from a playlist
 ```
-`GuildState.queue: list[dict]`; `StateStore.load()` converts legacy string rows to
-`QueueItem(query=s)` dicts and accepts both. `str(item)` yields `query`. Player holds
-`deque[QueueItem]`. Dedupe: normalized `query` (existing behaviour) plus identical `qobuz_id` /
+`GuildState.queue` holds `QueueItem` objects at runtime; `StateStore.save()` persists each as the
+`to_dict()` JSON dict and `StateStore.load()` accepts both dict rows and legacy plain-string rows
+(converting strings to `QueueItem(query=s)`). `str(item)` yields `query`; equality with a plain
+string works. Player holds `deque[QueueItem]`. Dedupe: normalized `query` (existing behaviour) plus identical `qobuz_id` /
 `youtube_url`; duplicates within the expanded playlist and against the current queue are skipped
 (count reported back). Plain typed `/play` creates `QueueItem(query=<typed text>)`.
 

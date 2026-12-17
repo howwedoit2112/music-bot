@@ -162,6 +162,22 @@ def test_local_clip_wins_over_qobuz_hint(tmp_path):
     assert qobuz.get_calls == [] and qobuz.search_calls == []
 
 
+def test_wrong_duration_cache_hit_is_skipped_for_qobuz_id(tmp_path):
+    wrong = CacheEntry(path=tmp_path / "wrong.flac", key="k", title="Song",
+                       artist="Artist", album="", source="cache", duration=500.0)
+    cache = FakeCache(tmp_path, lookup_result=wrong)
+    track = Track(id=42, title="Song", artist="Artist", album="", duration=200.0)
+    qobuz = FakeQobuz(track=track)
+    resolver = make_resolver(tmp_path, cache=cache, qobuz=qobuz)
+    item = QueueItem("Artist - Song", title="Song", artist="Artist",
+                     duration=200.0, qobuz_id=42)
+
+    result = resolver.resolve_item(item)
+
+    assert result.source == "qobuz"
+    assert qobuz.get_calls == [42]
+
+
 def test_plain_resolve_still_works_and_empty_raises(tmp_path):
     hit = CacheEntry(path=tmp_path / "hit.flac", key="k", title="Halo",
                      artist="Beyonce", album="", source="cache", duration=4.0)
@@ -181,3 +197,4 @@ def test_clean_title_strips_youtube_noise():
     assert clean_title("BELLAKEO (Video Oficial) - Peso Pluma, Anitta") == "BELLAKEO - Peso Pluma, Anitta"
     assert clean_title("FN8 ( Video Lyric )") == "FN8"
     assert clean_title("POR EL CONTRARIO (Performance Video) ft. X") == "POR EL CONTRARIO ft. X"
+    assert clean_title("Song (Remastered 2011)") == "Song (Remastered 2011)"

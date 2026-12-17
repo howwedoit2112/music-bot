@@ -24,6 +24,7 @@ class PlaylistError(RuntimeError):
 class Playlist:
     name: str
     items: list[QueueItem]
+    total: int | None = None
 
 
 def clamp_limit(limit: int | None) -> int:
@@ -49,20 +50,21 @@ def expand_link(
         url = spec.url if spec.kind == "playlist" else (
             f"https://www.youtube.com/watch?v={spec.source_id}")
         try:
-            name, items = youtube.list_entries(url, limit)
+            name, items, total = youtube.list_entries(url, limit)
         except YouTubeUnavailable as exc:
             raise PlaylistError(f"YouTube: {exc}") from exc
-        return Playlist(name, items[:limit])
+        return Playlist(name, items[:limit], total=total)
 
     if service == "qobuz":
         if qobuz is None:
             raise PlaylistError("Qobuz access is unavailable")
+        total: int | None = None
         try:
             if spec.kind == "playlist":
-                name, tracks = qobuz.playlist(spec.source_id, limit)
+                name, tracks, total = qobuz.playlist(spec.source_id, limit)
             else:
                 track = qobuz.get_track(int(spec.source_id))
-                name, tracks = "Qobuz track", [track]
+                name, tracks, total = "Qobuz track", [track], 1
         except (QobuzError, ValueError) as exc:
             raise PlaylistError(f"Qobuz: {exc}") from exc
         items = [
@@ -73,7 +75,7 @@ def expand_link(
             )
             for track in tracks[:limit]
         ]
-        return Playlist(name, items)
+        return Playlist(name, items, total=total)
 
     if service == "spotify":
         try:

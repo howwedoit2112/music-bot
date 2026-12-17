@@ -21,6 +21,7 @@ class FakeRun:
 YT_PLAYLIST = {
     "_type": "playlist",
     "title": "Test Playlist",
+    "playlist_count": 2,
     "entries": [
         {"id": "fOT0BUpITw8", "title": "One More Time (Official Video)",
          "channel": "Daft Punk", "duration": 320,
@@ -43,14 +44,14 @@ def test_youtube_list_entries_builds_queue_items(tmp_path, monkeypatch):
 
     monkeypatch.setattr("musicbot.youtube.subprocess.run", fake_run)
     source = YouTubeSource(tmp_path)
-    name, items = source.list_entries("https://www.youtube.com/playlist?list=PL123", 5)
+    name, items, total = source.list_entries("https://www.youtube.com/playlist?list=PL123", 5)
 
-    assert name == "Test Playlist"
+    assert name == "Test Playlist" and total == 2
     assert len(items) == 2
     first, second = items
     assert isinstance(first, QueueItem)
     assert first.query == "Daft Punk - One More Time"
-    assert first.title == "One More Time (Official Video)"
+    assert first.title == "One More Time"
     assert first.artist == "Daft Punk"
     assert first.duration == 320
     assert first.youtube_url == "https://www.youtube.com/watch?v=fOT0BUpITw8"
@@ -67,7 +68,7 @@ def test_youtube_playlist_does_not_duplicate_artist_in_query(tmp_path, monkeypat
     ]}
     monkeypatch.setattr("musicbot.youtube.subprocess.run",
                         lambda *a, **k: FakeRun(stdout=json.dumps(payload)))
-    _, items = YouTubeSource(tmp_path).list_entries("https://www.youtube.com/playlist?list=PL1", 5)
+    _, items, _ = YouTubeSource(tmp_path).list_entries("https://www.youtube.com/playlist?list=PL1", 5)
     assert items[0].query == "BELLAKEO - Peso Pluma, Anitta"
 
 
@@ -75,7 +76,8 @@ def test_youtube_single_video_returns_one_item(tmp_path, monkeypatch):
     monkeypatch.setattr("musicbot.youtube.subprocess.run",
                         lambda *a, **k: FakeRun(stdout=json.dumps(YT_VIDEO)))
     source = YouTubeSource(tmp_path)
-    name, items = source.list_entries("https://www.youtube.com/watch?v=xyz789", 5)
+    name, items, total = source.list_entries("https://www.youtube.com/watch?v=xyz789", 5)
+    assert total == 1
     assert len(items) == 1
     assert items[0].query == "Daft Punk - Harder Better Faster"
     assert items[0].youtube_url == "https://www.youtube.com/watch?v=xyz789"
@@ -146,8 +148,8 @@ def test_qobuz_playlist_paginates_and_respects_limit():
         return pages[params["offset"]]
 
     q._get = fake_get
-    name, tracks = q.playlist("555", 4)
-    assert name == "My List"
+    name, tracks, total = q.playlist("555", 4)
+    assert name == "My List" and total == 5
     assert [t.id for t in tracks] == [101, 102, 103, 104]
     assert len(calls) == 2 and calls[0][1]["limit"] == 4  # page size = min(100, limit)
 
@@ -161,7 +163,7 @@ def test_expand_youtube_link_clamps_limit_and_builds_items():
             item = QueueItem("Daft Punk - One More Time", title="One More Time",
                              artist="Daft Punk", duration=320,
                              youtube_url="https://www.youtube.com/watch?v=x", origin="P")
-            return "P", [item]
+            return "P", [item], 1
 
     spec = classify_link("https://www.youtube.com/playlist?list=PL123")
     result = expand_link(spec, 500, qobuz=None, youtube=FakeYouTube())

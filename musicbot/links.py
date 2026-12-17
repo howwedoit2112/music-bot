@@ -64,6 +64,9 @@ def classify_link(url: str) -> LinkSpec | None:
 
     if host == "youtu.be":
         video = path.strip("/").split("/")[0]
+        playlist = (parse_qs(urlparse(raw).query).get("list") or [""])[0]
+        if playlist:
+            return LinkSpec("youtube", "playlist", playlist, raw, playlist_id=playlist)
         return LinkSpec("youtube", "track", video, raw) if video else None
     if host in _YOUTUBE_HOSTS:
         return _classify_youtube(raw, host, path)

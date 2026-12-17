@@ -161,10 +161,11 @@ class QobuzClient:
             raise QobuzUnavailable(f"no url in response: {str(payload)[:160]}")
         return str(url)
 
-    def playlist(self, playlist_id: str, limit: int) -> tuple[str, list[Track]]:
+    def playlist(self, playlist_id: str, limit: int) -> tuple[str, list[Track], int | None]:
         """Fetch a Qobuz playlist's tracks (paginated, capped at ``limit``)."""
         name = ""
         tracks: list[Track] = []
+        total: int | None = None
         offset = 0
         while len(tracks) < limit:
             page_size = min(100, limit - len(tracks))
@@ -177,11 +178,13 @@ class QobuzClient:
             block = payload.get("tracks") or {}
             items = block.get("items") or []
             tracks.extend(_as_track(item) for item in items if item.get("id"))
-            total = int(block.get("total") or len(items))
+            if total is None:
+                raw_total = block.get("total")
+                total = int(raw_total) if raw_total is not None else None
             offset += len(items)
-            if not items or offset >= total:
+            if not items or (total is not None and offset >= total):
                 break
-        return name or "Qobuz playlist", tracks[:limit]
+        return name or "Qobuz playlist", tracks[:limit], total
 
     def download(self, track_id: int, dest: Path, format_id: int | None = None) -> Path:
         """Fetch one track to ``dest``; tries the configured format then CD quality."""

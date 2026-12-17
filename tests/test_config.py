@@ -16,6 +16,7 @@ def make(tmp_path: Path, **over):
 def test_loads_and_creates_dirs(tmp_path):
     cfg = load_config(make(tmp_path))
     assert cfg.cache_dir.is_dir() and cfg.data_dir.is_dir() and cfg.log_dir.is_dir()
+    assert cfg.local_dir == tmp_path.resolve() / "local"
     assert cfg.qobuz.format_id == 7
 
 

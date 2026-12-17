@@ -85,12 +85,12 @@
 - Test: `tests/test_playlists.py`
 
 **Interfaces:**
-- `YouTubeSource.list_entries(url: str, limit: int) -> tuple[str, list[QueueItem]]` (playlist title, items with query/title/artist/duration/youtube_url/origin; single video returns title and one item). Runs `sys.executable -m yt_dlp --flat-playlist -J --playlist-end <limit> --no-warnings <url>`; uses `json.loads(stdout)`. Raise `YouTubeUnavailable` on failure.
+- `YouTubeSource.list_entries(url: str, limit: int) -> tuple[str, list[QueueItem], int | None]` (playlist title, items with query/title/artist/duration/youtube_url/origin, total track count when the provider supplies `playlist_count`; single video returns title, one item, total 1). Runs `sys.executable -m yt_dlp --flat-playlist -J --playlist-end <limit> --no-warnings <url>`; uses `json.loads(stdout)`. Raise `YouTubeUnavailable` on failure.
 - `YouTubeSource.fetch_url(url: str) -> Path` — like `fetch()` but with the URL directly (no `ytsearch1:`), `--no-playlist`.
-- `QobuzClient.playlist(playlist_id: str, limit: int) -> tuple[str, list[Track]]` — paginate `playlist/get` (extra="tracks", limit=100, offset) until limit/total; returns (name, tracks).
+- `QobuzClient.playlist(playlist_id: str, limit: int) -> tuple[str, list[Track], int | None]` — paginate `playlist/get` (extra="tracks", limit=100, offset) until limit/total; returns (name, tracks, total).
 - `QobuzClient.track(track_id: int) -> Track` = existing `get_track`.
-- `SpotifyMetadata(session=None).expand(url: str, limit: int) -> tuple[str, list[dict]]` — fetch `https://open.spotify.com/embed/{playlist|track}/{id}` with browser UA; parse `<script id="__NEXT_DATA__">` JSON; playlist → `props.pageProps.state.data.entity` name + `trackList[:limit]` → dicts `{title, artist, duration, uri}`; track → entity title/subtitle/duration/uri into a one-item list. Raise `PlaylistError` on HTTP/parse failure.
-- `Playlist(name: str, items: list[QueueItem])` dataclass; `PlaylistError(RuntimeError)`; `expand_link(spec: LinkSpec, limit: int, qobuz, youtube, spotify=None) -> Playlist` (blocking; clamps limit 1..100; default applied by caller). YouTube noise strip regex on title: remove `(Official Video|Music Video|Lyric Video|Audio|Visualizer|HD|HQ)` variants and `[Official ...]`, `(feat. ...)` kept.
+- `SpotifyMetadata(session=None).expand(kind: str, source_id: str, limit: int) -> tuple[str, list[QueueItem]]` — fetch `https://open.spotify.com/embed/{kind}/{source_id}` with browser UA; parse `<script id="__NEXT_DATA__">` JSON and return playlist/track metadata as `QueueItem` objects (title, subtitle→artists, duration ms→s, uri). Raise `ValueError` on HTTP/parse failure; `expand_link` wraps it as `PlaylistError`.
+- `Playlist(name: str, items: list[QueueItem], total: int | None = None)` dataclass; `PlaylistError(RuntimeError)`; `expand_link(spec: LinkSpec, limit: int, qobuz, youtube, spotify=None) -> Playlist` (blocking; clamps limit 1..100; default applied by caller). YouTube noise strip regex on title: remove `(Official Video|Music Video|Lyric Video|Audio|Visualizer|HD|HQ)` variants and `[Official ...]`, `(feat. ...)` kept.
 
 - [ ] **Step 1: Write failing tests** using fixture JSON (inline strings) + monkeypatched `subprocess.run` and fake HTTP session: YouTube playlist JSON (2 entries incl. "Song (Official Video)") → 2 QueueItems with `youtube_url`, cleaned query; single video JSON; yt-dlp failure → `YouTubeUnavailable`; Qobuz playlist pagination across offset (fake `_get` returns pages) respecting limit; Qobuz playlist failure → `PlaylistError`; Spotify embed HTML fixture (trimmed `__NEXT_DATA__` with 2 tracks, NBSP artist) → items with `spotify_uri`, seconds duration; Spotify bad HTML → `PlaylistError`; limit clamping.
 - [ ] **Step 2: Run, verify fail.**
@@ -121,8 +121,8 @@
 - Test: `tests/test_queue.py`, `tests/test_prefetch.py`, `tests/test_after_callback.py`, `tests/test_commands.py` (channel usage)
 
 **Interfaces:**
-- `async GuildPlayer.enqueue_items(items: Sequence[QueueItem]) -> tuple[int, int]` → (queued, skipped_duplicates); appends under lock, persists, ensures voice once, advances if idle.
-- `async GuildPlayer.enqueue(query: str) -> int` unchanged signature.
+- `async GuildPlayer.enqueue_items(items: Sequence[QueueItem], channel=None) -> tuple[int, int]` → (queued, skipped_duplicates); appends under lock, persists, ensures voice once via `_ensure_voice(channel)`, advances if idle or schedules prefetch if already playing.
+- `async GuildPlayer.enqueue(query: str | QueueItem, channel=None) -> int` (keeps the int return; `/play` passes the requester's channel).
 - `GuildPlayer.prefetch`: `self._prefetched: tuple[QueueItem, Resolution] | None`, `self._prefetch_task: asyncio.Task | None`; after `voice.play` starts, `_schedule_prefetch()` resolves `self.queue[1]` via `asyncio.to_thread(self.resolver.resolve_item, item)`; `_advance()` consumes matching prefetched resolution or awaits in-flight prefetch for the head; clears on `stop()`.
 - `_ensure_voice(channel: discord.VoiceChannel | None = None)` uses the passed channel; when None falls back to existing scan. `/play` passes `interaction.user.voice.channel`.
 

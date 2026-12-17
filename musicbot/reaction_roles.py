@@ -10,6 +10,7 @@ Config is re-read per event — edits apply without a restart.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -24,6 +25,7 @@ class ReactionRoles:
     def __init__(self, root: Path):
         self._path = Path(root) / "data" / "reaction_roles.json"
         self._config: dict = {}
+        self._locks: dict[tuple[int, int], asyncio.Lock] = {}
 
     def reload(self) -> None:
         try:
@@ -38,7 +40,8 @@ class ReactionRoles:
     def _emoji_key(emoji: discord.PartialEmoji) -> str:
         if emoji.is_unicode_emoji():
             return emoji.name
-        return f"<:{emoji.name}:{emoji.id}>" if emoji.id else (emoji.name or "")
+        prefix = "a" if getattr(emoji, "animated", False) else ""
+        return f"<{prefix}:{emoji.name}:{emoji.id}>" if emoji.id else (emoji.name or "")
 
     async def handle(self, bot: discord.Client, payload: discord.RawReactionActionEvent,
                      adding: bool) -> None:
@@ -50,30 +53,39 @@ class ReactionRoles:
         if not role_id or payload.guild_id is None:
             return
         guild_id, user_id = payload.guild_id, payload.user_id
+        lock = self._locks.setdefault((guild_id, user_id), asyncio.Lock())
+        async with lock:
+            await self._apply(bot, msg, role_id, guild_id, user_id, adding)
+
+    async def _apply(self, bot: discord.Client, msg: dict, role_id: str,
+                     guild_id: int, user_id: int, adding: bool) -> None:
         http = bot.http
         verb = "add" if adding else "remove"
         try:
             if adding:
                 await http.request(
-                    Route("PUT", f"/guilds/{guild_id}/members/{user_id}/roles/{role_id}"),
+                    Route("PUT", "/guilds/{guild_id}/members/{user_id}/roles/{role_id}",
+                          guild_id=guild_id, user_id=user_id, role_id=role_id),
                     reason="reaction role",
                 )
                 exclusive = msg.get("exclusive") or []
                 if role_id in exclusive:
                     member = await http.request(
-                        Route("GET", f"/guilds/{guild_id}/members/{user_id}"))
+                        Route("GET", "/guilds/{guild_id}/members/{user_id}",
+                              guild_id=guild_id, user_id=user_id))
                     for rid in member.get("roles", []):
                         if rid in exclusive and rid != role_id:
                             try:
                                 await http.request(
-                                    Route("DELETE",
-                                                 f"/guilds/{guild_id}/members/{user_id}/roles/{rid}"),
+                                    Route("DELETE", "/guilds/{guild_id}/members/{user_id}/roles/{role_id}",
+                                          guild_id=guild_id, user_id=user_id, role_id=rid),
                                     reason="reaction role swap")
                             except discord.HTTPException:
                                 pass
             else:
                 await http.request(
-                    Route("DELETE", f"/guilds/{guild_id}/members/{user_id}/roles/{role_id}"),
+                    Route("DELETE", "/guilds/{guild_id}/members/{user_id}/roles/{role_id}",
+                          guild_id=guild_id, user_id=user_id, role_id=role_id),
                     reason="reaction role removal",
                 )
             log.info("reaction role %s: user %s %s", role_id, user_id, verb)

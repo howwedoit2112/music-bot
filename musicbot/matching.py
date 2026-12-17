@@ -20,7 +20,7 @@ _NON_ALNUM = re.compile(r"[^0-9a-z]+")
 _VIDEO_NOISE = re.compile(
     r"\s*[\(\[]\s*(?:official\s+|oficial\s+|music\s+)*"
     r"(?:video|audio|lyric[s]?(?:\s+video)?|visualizer|performance\s+video|"
-    r"hd|hq|4k|remaster(?:ed)?(?:\s+\d{4})?|explicit)"
+    r"hd|hq|4k|explicit)"
     r"(?:\s+(?:oficial|official|video|lyric))*\s*[\)\]]",
     re.IGNORECASE,
 )
