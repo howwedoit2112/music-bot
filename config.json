@@ -1,5 +1,6 @@
 {
   "music_dir": "//192.168.50.28/Media/Music",
   "cache_cap_gb": 50,
-  "discord_token": ""
+  "discord_token": "",
+  "nas_upload": true
 }

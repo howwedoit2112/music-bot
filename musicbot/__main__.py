@@ -15,6 +15,7 @@ from .config import load_config
 from .library import Library
 from .local import LocalClips
 from .logging_setup import setup_logging
+from .nas_sync import NasLibrary
 from .qobuz import QobuzClient
 from .reaction_roles import ReactionRoles
 from .resolver import Resolver
@@ -37,6 +38,19 @@ class MusicBot(commands.Bot):
     async def setup_hook(self) -> None:
         register_commands(self, self._store, self._resolver, self._started_at)
         asyncio.create_task(self._warm_library())
+        asyncio.create_task(self._nas_sync_loop())
+
+    async def _nas_sync_loop(self) -> None:
+        """Retry pending NAS uploads at boot and every 5 minutes."""
+        nas = getattr(self._resolver, "nas", None)
+        while nas is not None:
+            try:
+                synced = await asyncio.to_thread(nas.flush)
+                if synced:
+                    log.info("nas sync: uploaded %d pending track(s)", synced)
+            except Exception:
+                log.exception("nas sync flush failed")
+            await asyncio.sleep(300)
 
     async def _warm_library(self) -> None:
         try:
@@ -126,7 +140,11 @@ def main(root: Path | None = None) -> None:
     youtube = YouTubeSource(config.data_dir / "yt-work")
     clips = LocalClips(config.local_dir)
     log.info("local clips indexed: %d", clips.scan())
-    resolver = Resolver(cache, library, qobuz, youtube, log, clips=clips)
+    nas = NasLibrary(cache.root, config.music_dir, config.data_dir / "nas_sync.json",
+                     enabled=config.nas_upload)
+    log.info("nas uploads: %s -> %s", "enabled" if config.nas_upload else "disabled",
+             config.music_dir)
+    resolver = Resolver(cache, library, qobuz, youtube, log, clips=clips, nas=nas)
     store = StateStore(config.data_dir / "state.json")
 
     log.info("qobuz token health: %s", "OK" if qobuz.health() else "EXPIRED")

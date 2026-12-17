@@ -36,6 +36,7 @@ class Config:
     discord_token: str
     cache_cap_gb: int
     qobuz: QobuzCreds
+    nas_upload: bool = True
 
 
 def _need(mapping: dict, key: str, where: str) -> str:
@@ -99,4 +100,5 @@ def load_config(root: Path) -> Config:
         discord_token=token,
         cache_cap_gb=int(config_json.get("cache_cap_gb") or 50),
         qobuz=_load_creds(root, config_json),
+        nas_upload=bool(config_json.get("nas_upload", True)),
     )

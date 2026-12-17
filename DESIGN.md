@@ -31,8 +31,9 @@ a real, correctly-tagged FLAC, so the bot slowly builds a lossless library of it
   for newer accounts; Tidal moved to DASH manifests and broke every downloader).
 - No multi-guild sharding, no public bot listing, no per-user libraries.
 - No lyrics, no playlist import/export, no recommendations in v1.
-- No automatic write into `\\192.168.50.28\Media\Music` — that tree is curated and
-  hand-organised. Promotion of cached files into it is a manual, deliberate step.
+- Automatic writes into `\\192.168.50.28\Media\Music` are limited to newly downloaded
+  Qobuz/YouTube tracks (`nas_sync.py`). Existing NAS files are never overwritten or
+  deleted; library-sourced cache copies and local clips are never uploaded.
 
 ## Constraints
 
@@ -119,6 +120,7 @@ D:\AISHIT\music-bot\
   data\index.json          # normalised query -> cache file  (replay map)
   data\library_index.json  # tier-1 index: normalised key -> NAS path + tags
   data\state.json          # per-guild queue + binding + last position
+  data\nas_sync.json       # cache files still waiting to be copied to the NAS
   data\history.json        # last 200 plays
 ```
 
@@ -132,6 +134,11 @@ D:\AISHIT\music-bot\
 - Tags written with `mutagen` from Qobuz metadata. A cached file must be a correct FLAC
   with correct tags — it is meant to be readable by Plex/Navidrome later, not a private
   blob format.
+- **NAS upload:** after every Qobuz or YouTube download is cached, `nas_sync.NasLibrary`
+  copies it to the same `Artist\Album\<file>` path under `music_dir`, written as `.part`
+  then atomically replaced. If the destination already exists it is left untouched and
+  treated as synced. Failures stay in `data\nas_sync.json` and are retried at boot and
+  every 5 minutes; `"nas_upload": false` disables the mirror.
 
 ### Voice and queue
 

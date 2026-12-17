@@ -57,12 +57,14 @@ class Resolver:
         youtube: YouTubeSource,
         log: logging.Logger | None = None,
         clips: LocalClips | None = None,
+        nas=None,
     ) -> None:
         self.cache = cache
         self.library = library
         self.qobuz = qobuz
         self.youtube = youtube
         self.clips = clips
+        self.nas = nas
         self.log = log or logging.getLogger(__name__)
         self.on_token_expired: Callable[[str], None] | None = None
         self._expiry_notified = False
@@ -80,6 +82,14 @@ class Resolver:
         if item.artist and item.title:
             options.append(f"{item.artist} {item.title}")
         return tuple(dict.fromkeys(value.strip() for value in options if value.strip()))
+
+    def _submit_to_nas(self, path: Path) -> None:
+        if self.nas is None:
+            return
+        try:
+            self.nas.submit(path)
+        except Exception:  # noqa: BLE001 - NAS sync must never break playback
+            self.log.exception("nas sync submit failed for %s", path)
 
     def _note_expiry(self, message: str) -> None:
         if self._expiry_notified:
@@ -152,6 +162,7 @@ class Resolver:
             staged = Path(tmp) / "track.flac"
             self.qobuz.download(chosen.id, staged)
             entry = self.cache.store(staged, chosen, "qobuz", aliases=self._aliases(item))
+        self._submit_to_nas(entry.path)
         return Resolution(entry.path, "qobuz", entry.title, entry.artist, entry.duration)
 
     def _from_youtube(self, item: QueueItem) -> Resolution | None:
@@ -171,6 +182,7 @@ class Resolver:
                 track_number=0, duration=item.duration or 0.0,
             )
         entry = self.cache.store(path, label, "youtube", aliases=self._aliases(item))
+        self._submit_to_nas(entry.path)
         return Resolution(entry.path, "youtube", entry.title, entry.artist, entry.duration)
 
     # ---- public ----------------------------------------------------------

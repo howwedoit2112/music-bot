@@ -91,14 +91,25 @@ class FakeQobuz:
         return dest
 
 
-def make_resolver(tmp_path, *, clips=None, cache=None, library=None, qobuz=None, youtube=None):
+def make_resolver(tmp_path, *, clips=None, cache=None, library=None, qobuz=None,
+                  youtube=None, nas=None):
     return Resolver(
         cache or FakeCache(tmp_path),
         library or FakeLibrary(),
         qobuz or FakeQobuz(),
         youtube or FakeYouTube(),
         clips=clips or FakeClips(),
+        nas=nas,
     )
+
+
+class FakeNas:
+    def __init__(self):
+        self.submitted = []
+
+    def submit(self, path):
+        self.submitted.append(Path(path))
+        return True
 
 
 def test_qobuz_id_path_skips_search_and_uses_exact_track(tmp_path):
@@ -176,6 +187,40 @@ def test_wrong_duration_cache_hit_is_skipped_for_qobuz_id(tmp_path):
 
     assert result.source == "qobuz"
     assert qobuz.get_calls == [42]
+
+
+def test_qobuz_download_is_submitted_to_nas(tmp_path):
+    track = Track(id=7, title="Song", artist="Artist", album="Album", duration=200.0)
+    nas = FakeNas()
+    resolver = make_resolver(tmp_path, qobuz=FakeQobuz(track=track), nas=nas)
+
+    resolver.resolve_item(QueueItem("Artist - Song", qobuz_id=7, duration=200.0))
+
+    assert len(nas.submitted) == 1
+
+
+def test_youtube_download_is_submitted_to_nas(tmp_path):
+    nas = FakeNas()
+    resolver = make_resolver(tmp_path, youtube=FakeYouTube(), nas=nas)
+
+    result = resolver.resolve_item(QueueItem("Artist - Song", title="Song",
+                                             artist="Artist", duration=200.0,
+                                             youtube_url="https://youtu.be/x"))
+
+    assert result.source == "youtube"
+    assert nas.submitted == [result.path]
+
+
+def test_library_hit_is_not_submitted_to_nas(tmp_path):
+    nas = FakeNas()
+    hit = LibraryTrack(path=tmp_path / "lib.flac", title="Song", artist="Artist",
+                       album="", duration=200.0)
+    resolver = make_resolver(tmp_path, library=FakeLibrary(hits=[hit]), nas=nas)
+
+    result = resolver.resolve_item(QueueItem("Artist - Song", duration=200.0))
+
+    assert result.source == "library"
+    assert nas.submitted == []
 
 
 def test_plain_resolve_still_works_and_empty_raises(tmp_path):
